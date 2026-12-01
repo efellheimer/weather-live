@@ -495,11 +495,13 @@ input { font-family: inherit; }
   right: 16px;
   background: #fff;
   color: #111;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  padding: 5px 16px;
-  border-radius: 16px;
+  padding: 7px 18px;
+  min-height: 36px;
+  border-radius: 18px;
   z-index: 2;
+  -webkit-tap-highlight-color: transparent;
 }
 .loc-head h2 {
   font-size: 34px;
@@ -524,8 +526,35 @@ input { font-family: inherit; }
   position: relative; flex: 1; left: auto; right: auto; top: auto; bottom: auto;
   overflow-y: auto; padding: 0 0 16px; -webkit-overflow-scrolling: touch;
 }
+.loc-row {
+  position: relative;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.swipe-del {
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  width: 88px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.loc-empty {
+  padding: 28px 24px;
+  text-align: center;
+  color: rgba(255,255,255,.7);
+  font-size: 16px;
+  line-height: 1.4;
+}
 .loc-item, .sug-item {
-  background: transparent;
+  background: #102048;
   border-radius: 0;
   box-shadow: none;
   margin: 0;
@@ -538,8 +567,18 @@ input { font-family: inherit; }
   grid-template-columns: 36px 1fr auto;
   gap: 8px 12px;
   align-items: center;
+  position: relative;
+  z-index: 1;
+  transform: translateX(0);
+  transition: transform .22s ease;
+  will-change: transform;
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
-.loc-item.editing { grid-template-columns: 30px 36px 1fr auto 28px; }
+.loc-row.open .loc-item { transform: translateX(-88px); }
+.loc-item.editing { grid-template-columns: 44px 36px 1fr auto 28px; }
 .loc-item .lico { display: grid; place-items: center; }
 .loc-item .ltext { min-width: 0; }
 .loc-item .lregion {
@@ -566,15 +605,27 @@ input { font-family: inherit; }
   color: #fff;
 }
 .loc-item .del, .loc-item .handle {
-  width: 28px; height: 28px;
+  width: 44px; height: 44px;
   display: grid; place-items: center;
   color: #fff;
   padding: 0;
+  flex-shrink: 0;
 }
 .loc-item .del {
-  width: 24px; height: 24px; border-radius: 12px;
-  background: #ff3b30; color: #fff; font-size: 18px; font-weight: 700; line-height: 1;
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  position: relative;
 }
+.loc-item .del span {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 20px; font-weight: 700; line-height: 28px;
+  display: grid; place-items: center;
+}
+.loc-item .del-spacer { width: 44px; height: 44px; }
 .loc-item .handle { color: rgba(255,255,255,.45); cursor: grab; touch-action: none; }
 .sug-item { grid-template-columns: 1fr; }
 .sug-item .sname { font-size: 18px; font-weight: 600; color: #fff; }
@@ -726,7 +777,7 @@ input { font-family: inherit; }
 .toast {
   position: absolute; left: 50%; bottom: calc(var(--tab-h) + 16px);
   transform: translateX(-50%) translateY(20px);
-  background: rgba(30,30,30,.9);
+  background: rgba(30,30,30,.92);
   color: #fff;
   padding: 10px 16px;
   border-radius: 12px;
@@ -735,10 +786,21 @@ input { font-family: inherit; }
   pointer-events: none;
   transition: .25s ease;
   z-index: 80;
-  max-width: 80%;
+  max-width: 86%;
   text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.has-action { pointer-events: auto; }
+.toast .undo {
+  color: #7ec8ff;
+  font-weight: 700;
+  font-size: 15px;
+  padding: 4px 2px;
+  white-space: nowrap;
+}
 
 .loading-mask {
   position: absolute; inset: 0; z-index: 50;
@@ -1124,24 +1186,20 @@ input { font-family: inherit; }
     } catch (e) { return defaultSettings(); }
   }
   function saveSettings() { localStorage.setItem("wl-settings", JSON.stringify(settings)); }
-  function isOnlyPhilly(list) {
-    if (!list || !list.length) return true;
-    if (list.length !== 1) return false;
-    const f = list[0];
-    return f.id === "philly" || /philadelphia/i.test(f.name || "");
-  }
   function loadFavorites() {
     try {
-      const raw = JSON.parse(localStorage.getItem("wl-favorites") || "null");
-      if (Array.isArray(raw) && raw.length) {
-        if (isOnlyPhilly(raw)) {
-          localStorage.setItem("wl-favorites", JSON.stringify(DEFAULT_LOCATIONS));
-          return DEFAULT_LOCATIONS.map(x => ({ ...x }));
-        }
-        return raw;
+      const raw = localStorage.getItem("wl-favorites");
+      if (raw == null || raw === "") {
+        const seed = DEFAULT_LOCATIONS.map(x => ({ ...x }));
+        localStorage.setItem("wl-favorites", JSON.stringify(seed));
+        return seed;
       }
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
     } catch (e) {}
-    return DEFAULT_LOCATIONS.map(x => ({ ...x }));
+    const seed = DEFAULT_LOCATIONS.map(x => ({ ...x }));
+    localStorage.setItem("wl-favorites", JSON.stringify(seed));
+    return seed;
   }
   function saveFavorites() { localStorage.setItem("wl-favorites", JSON.stringify(favorites)); }
   function loadSelected() {
@@ -1154,12 +1212,28 @@ input { font-family: inherit; }
   function saveSelected() { localStorage.setItem("wl-selected", JSON.stringify(place)); }
 
   function $(id) { return document.getElementById(id); }
-  function toast(msg) {
+  function toast(msg, opts) {
     const el = $("toast");
-    el.textContent = msg;
+    el.innerHTML = "";
+    const span = document.createElement("span");
+    span.textContent = msg;
+    el.appendChild(span);
+    const hasUndo = !!(opts && opts.undo);
+    el.classList.toggle("has-action", hasUndo);
+    if (hasUndo) {
+      const b = document.createElement("button");
+      b.className = "undo";
+      b.textContent = "Undo";
+      b.addEventListener("click", () => {
+        el.classList.remove("show");
+        clearTimeout(toast._t);
+        if (opts.onUndo) opts.onUndo();
+      });
+      el.appendChild(b);
+    }
     el.classList.add("show");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.remove("show"), 2400);
+    toast._t = setTimeout(() => el.classList.remove("show"), (opts && opts.ms) || 2400);
   }
 
   function toC(c) { return c; }
@@ -1954,9 +2028,79 @@ input { font-family: inherit; }
     window.__wlLocReady = true;
     renderFavorites();
   }
+  function isProtectedLoc(f) {
+    return !!(f && (f.isGeo || f.id === "geo"));
+  }
+  function closeAllSwipes(except) {
+    document.querySelectorAll(".loc-row.open").forEach(row => {
+      if (except && row === except) return;
+      row.classList.remove("open");
+      const item = row.querySelector(".loc-item");
+      if (item) {
+        item.style.transition = "transform .22s ease";
+        item.style.transform = "translateX(0)";
+      }
+    });
+  }
+  let pendingUndo = null;
+  function deleteLocation(id) {
+    const idx = favorites.findIndex(f => f.id === id);
+    if (idx < 0) return;
+    const was = favorites[idx];
+    if (isProtectedLoc(was)) return;
+    const wasSelected = isCurrentLoc(was);
+    favorites.splice(idx, 1);
+    saveFavorites();
+    closeAllSwipes();
+    if (wasSelected) {
+      if (favorites.length) {
+        place = favorites[0];
+        saveSelected();
+        loadAll({ silent: true });
+      }
+    }
+    renderFavorites();
+    pendingUndo = { was, idx, wasSelected };
+    const emptyNote = favorites.length ? "" : " Add a location above.";
+    toast("Deleted " + was.name + "." + emptyNote, {
+      undo: true,
+      ms: 5000,
+      onUndo: () => {
+        if (!pendingUndo) return;
+        const u = pendingUndo;
+        pendingUndo = null;
+        if (favorites.some(f => f.id === u.was.id)) return;
+        favorites.splice(Math.min(u.idx, favorites.length), 0, u.was);
+        saveFavorites();
+        if (u.wasSelected) {
+          place = u.was;
+          saveSelected();
+          loadAll({ silent: true });
+        }
+        renderFavorites();
+        refreshSnippets();
+      }
+    });
+  }
+
   function renderFavorites() {
     const box = $("fav-list");
     if (!box) return;
+    if (!favorites.length) {
+      box.innerHTML = `<div class="loc-empty">No saved locations.<br>Add one above to see the forecast.</div>`;
+      const pill = $("btn-edit-locs");
+      if (pill) {
+        pill.textContent = "Edit";
+        locEdit = false;
+        pill.hidden = true;
+      }
+      return;
+    }
+    const pill = $("btn-edit-locs");
+    if (pill) {
+      pill.hidden = false;
+      pill.textContent = locEdit ? "Done" : "Edit";
+    }
     const rows = favorites.map((f) => {
       const sn = locSnippets[f.id] || {};
       if (!sn.temp && data && isCurrentLoc(f) && data.current) {
@@ -1968,9 +2112,13 @@ input { font-family: inherit; }
       const cur = isCurrentLoc(f);
       const region = regionLine(f);
       const edit = locEdit;
-      const del = edit ? `<button class="del" data-del="${f.id}" aria-label="Remove">−</button>` : "";
+      const locked = isProtectedLoc(f);
+      const del = (edit && !locked) ? `<button class="del" data-del="${f.id}" aria-label="Delete ${f.name}"><span>−</span></button>` : (edit ? `<span class="del-spacer"></span>` : "");
       const handle = edit ? `<button class="handle" data-handle="${f.id}" aria-label="Reorder">☰</button>` : "";
-      return `<div class="loc-item${edit ? " editing" : ""}${cur ? " current" : ""}" data-id="${f.id}">
+      const swipeBtn = locked ? "" : `<button type="button" class="swipe-del" data-del="${f.id}" aria-label="Delete ${f.name}">Delete</button>`;
+      return `<div class="loc-row${locked ? " locked" : ""}" data-id="${f.id}">
+        ${swipeBtn}
+        <div class="loc-item${edit ? " editing" : ""}${cur ? " current" : ""}" data-id="${f.id}">
         ${del}
         <div class="lico">${iconSVG(info.icon || "cloud", 32)}</div>
         <div class="ltext" data-id="${f.id}">
@@ -1980,11 +2128,10 @@ input { font-family: inherit; }
         </div>
         <div class="ltemp">${sn.temp == null ? " " : fmtTemp(sn.temp)}</div>
         ${handle}
+      </div>
       </div>`;
     });
     box.innerHTML = rows.join("");
-    const pill = $("btn-edit-locs");
-    if (pill) pill.textContent = locEdit ? "Done" : "Edit";
   }
 
   async function searchCities(q) {
@@ -2261,32 +2408,104 @@ input { font-family: inherit; }
   $("fav-list").addEventListener("click", (e) => {
     const del = e.target.closest("[data-del]");
     if (del) {
+      e.preventDefault();
       e.stopPropagation();
-      const id = del.dataset.del;
-      if (favorites.length <= 1) { toast("Keep at least one location."); return; }
-      const was = favorites.find(f => f.id === id);
-      favorites = favorites.filter(f => f.id !== id);
-      saveFavorites();
-      if (was && was.latitude === place.latitude && was.name === place.name) {
-        place = favorites[0];
-        saveSelected();
-        loadAll({ silent: true });
-      }
-      renderFavorites();
+      deleteLocation(del.dataset.del);
       return;
     }
     if (e.target.closest("[data-handle]")) return;
     if (locEdit) return;
-    const pick = e.target.closest("[data-id]");
-    if (pick) {
+    if (window.__wlSuppressTap) { window.__wlSuppressTap = false; return; }
+    const openRow = e.target.closest(".loc-row.open");
+    if (document.querySelector(".loc-row.open") && !e.target.closest(".swipe-del")) {
+      closeAllSwipes();
+      return;
+    }
+    const pick = e.target.closest(".loc-row, .loc-item");
+    if (pick && pick.dataset.id) {
       const f = favorites.find(x => x.id === pick.dataset.id);
       if (f) { place = f; saveSelected(); switchTab("forecast"); loadAll(); }
     }
   });
   $("btn-edit-locs").addEventListener("click", () => {
     locEdit = !locEdit;
+    closeAllSwipes();
     renderFavorites();
   });
+
+  (function bindLocSwipe() {
+    const box = $("fav-list");
+    const W = 88;
+    let g = null;
+    let lastPointer = 0;
+
+    function pt(e, fromTouch) {
+      if (fromTouch) {
+        const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+        if (!t) return null;
+        return { x: t.clientX, y: t.clientY };
+      }
+      return { x: e.clientX, y: e.clientY };
+    }
+    function start(e, fromTouch) {
+      if (locEdit) return;
+      if (e.target.closest(".swipe-del, .del, .handle")) return;
+      const row = e.target.closest(".loc-row");
+      if (!row || row.classList.contains("locked")) return;
+      const item = row.querySelector(".loc-item");
+      if (!item) return;
+      const p = pt(e, fromTouch);
+      if (!p) return;
+      const startTx = row.classList.contains("open") ? -W : 0;
+      g = { row, item, startX: p.x, startY: p.y, startTx, axis: null, tx: startTx, fromTouch };
+      if (!fromTouch) lastPointer = Date.now();
+    }
+    function move(e, fromTouch) {
+      if (!g) return;
+      if (fromTouch && Date.now() - lastPointer < 80) return;
+      const p = pt(e, fromTouch);
+      if (!p) return;
+      const dx = p.x - g.startX;
+      const dy = p.y - g.startY;
+      if (!g.axis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        g.axis = Math.abs(dx) > Math.abs(dy) * 1.05 ? "x" : "y";
+        if (g.axis === "x") closeAllSwipes(g.row);
+        else return;
+      }
+      if (g.axis !== "x") return;
+      if (e.cancelable) e.preventDefault();
+      let tx = g.startTx + dx;
+      if (tx > 0) tx = 0;
+      if (tx < -W) tx = -W;
+      g.tx = tx;
+      g.item.style.transition = "none";
+      g.item.style.transform = "translateX(" + tx + "px)";
+    }
+    function end(e, fromTouch) {
+      if (!g) return;
+      if (fromTouch && Date.now() - lastPointer < 80 && !g.item) { g = null; return; }
+      const s = g;
+      g = null;
+      if (s.axis !== "x") return;
+      const open = s.tx < -W * 0.4;
+      s.item.style.transition = "transform .22s ease";
+      s.item.style.transform = open ? "translateX(-" + W + "px)" : "translateX(0)";
+      s.row.classList.toggle("open", open);
+      window.__wlSuppressTap = true;
+      setTimeout(() => { window.__wlSuppressTap = false; }, 350);
+    }
+
+    box.addEventListener("pointerdown", (e) => start(e, false));
+    box.addEventListener("pointermove", (e) => move(e, false));
+    box.addEventListener("pointerup", (e) => end(e, false));
+    box.addEventListener("pointercancel", (e) => end(e, false));
+    box.addEventListener("touchstart", (e) => start(e, true), { passive: true });
+    box.addEventListener("touchmove", (e) => move(e, true), { passive: false });
+    box.addEventListener("touchend", (e) => end(e, true));
+    box.addEventListener("touchcancel", (e) => end(e, true));
+    box.addEventListener("scroll", () => closeAllSwipes(), true);
+  })();
   $("fav-list").addEventListener("pointerdown", (e) => {
     const handle = e.target.closest("[data-handle]");
     if (!handle || !locEdit) return;
