@@ -292,18 +292,97 @@ input { font-family: inherit; }
 }
 .frow {
   display: grid;
-  grid-template-columns: 1fr 70px 70px;
+  grid-template-columns: minmax(0, 1fr) 62px 64px 16px;
   align-items: center;
-  padding: 7px 2px;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  padding: 8px 2px;
   border-top: 1px solid rgba(255,255,255,.14);
+  border-radius: 10px;
 }
 .frow:first-of-type { border-top: none; }
+.frow:active, .frow.open { background: rgba(255,255,255,.1); }
+.frow:focus-visible {
+  outline: 2px solid rgba(255,255,255,.75);
+  outline-offset: 1px;
+}
 .frow .fd { font-size: 16px; font-weight: 600; line-height: 1.15; }
 .frow .fdate { font-size: 12px; opacity: .85; margin-top: 1px; }
 .frow .fico { display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .frow .fpct { font-size: 11px; color: var(--cyan); font-weight: 700; margin-top: 1px; }
 .frow .fhi { font-size: 20px; font-weight: 500; text-align: right; line-height: 1.1; }
 .frow .flo { font-size: 16px; font-weight: 400; text-align: right; opacity: .85; }
+.fchev {
+  width: 14px; height: 14px;
+  justify-self: end;
+  opacity: .9;
+  transition: transform .18s ease;
+}
+.frow.open .fchev { transform: rotate(90deg); }
+.fh-hint {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -.01em;
+  color: rgba(255,255,255,.9);
+  margin: -2px 2px 4px;
+}
+.fhours { margin: 0 0 2px; padding: 0 0 6px; }
+.fhours-scroll {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+}
+.fhours-scroll::-webkit-scrollbar { display: none; }
+.fhour {
+  flex: 0 0 auto;
+  width: 84px;
+  scroll-snap-align: start;
+  text-align: center;
+  padding: 8px 4px 7px;
+  border-radius: 12px;
+  background: rgba(0,0,0,.16);
+}
+.fhour.now {
+  background: rgba(255,255,255,.2);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.5);
+}
+.fhour.past { opacity: .5; }
+.fhour .fht { font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.fhour .fhi { height: 28px; display: grid; place-items: center; margin: 3px 0 1px; }
+.fhour .fhcond {
+  font-size: 10.5px;
+  line-height: 1.15;
+  height: 24px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.fhour .fhtemp { font-size: 16px; font-weight: 650; margin-top: 2px; letter-spacing: -.02em; }
+.fhour .fhpct {
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cyan);
+  line-height: 1.05;
+}
+.fhour .fhpct .k {
+  display: block;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,.72);
+}
+.fhour .fhpct.zero { color: rgba(255,255,255,.5); }
+.fh-empty { font-size: 13px; padding: 4px 2px 8px; opacity: .9; }
 .more-btn {
   width: 100%;
   text-align: center;
@@ -1167,6 +1246,7 @@ input { font-family: inherit; }
   let data = null;
   let aqiData = null;
   let selectedDay = 0;
+  let expandedDay = 0;
   let summaryMode = "temp";
   let precipMode = "amount";
   let forecastDaysShown = 7;
@@ -1328,6 +1408,54 @@ input { font-family: inherit; }
     const ap = (p.dayPeriod || "").toUpperCase().replace(/\./g, "");
     return parseInt(p.hour, 10) + " " + ap;
   }
+  // Open-Meteo local timestamps ("2026-12-04T15:00") are wall-clock times in the
+  // forecast location. Parsing them with Date treats them as the browser zone.
+  function wallHourLabel(isoLocal, isNow) {
+    if (isNow) return "NOW";
+    if (!isoLocal || String(isoLocal).length < 13) return "";
+    const h24 = parseInt(String(isoLocal).slice(11, 13), 10);
+    if (Number.isNaN(h24)) return "";
+    const ap = h24 >= 12 ? "PM" : "AM";
+    let h = h24 % 12;
+    if (h === 0) h = 12;
+    return h + " " + ap;
+  }
+  function calendarParts(ymdStr) {
+    const bits = String(ymdStr || "").split("-");
+    const y = parseInt(bits[0], 10);
+    const m = parseInt(bits[1], 10);
+    const d = parseInt(bits[2], 10);
+    if (!y || !m || !d) return { weekday: "", month: "", day: "" };
+    const utc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(utc);
+    const month = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(utc);
+    return { weekday, month, day: String(d) };
+  }
+  function locationHourPrefix() {
+    const tz = place.timezone || "UTC";
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23"
+    });
+    const o = {};
+    fmt.formatToParts(new Date()).forEach(p => { o[p.type] = p.value; });
+    let hour = String(o.hour == null ? "0" : o.hour).replace(/\D/g, "");
+    if (hour === "24" || hour === "") hour = "0";
+    const month = String(o.month == null ? "" : o.month).replace(/\D/g, "").padStart(2, "0");
+    const day = String(o.day == null ? "" : o.day).replace(/\D/g, "").padStart(2, "0");
+    return String(o.year) + "-" + month + "-" + day + "T" + hour.padStart(2, "0");
+  }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
   function wxInfo(code, isDay) {
     const c = Number(code);
@@ -1483,6 +1611,7 @@ input { font-family: inherit; }
       aqiData = res.a;
       if (data.timezone) place.timezone = data.timezone;
       selectedDay = 0;
+      expandedDay = 0;
       forecastDaysShown = 7;
       renderAll();
       refreshSnippets();
@@ -1534,11 +1663,13 @@ input { font-family: inherit; }
     return -1;
   }
   function nowIdx() {
+    if (!data || !data.hourly || !data.hourly.time || !data.hourly.time.length) return 0;
+    const key = locationHourPrefix();
     const times = data.hourly.time;
-    const now = Date.now();
     let best = 0;
     for (let i = 0; i < times.length; i++) {
-      if (new Date(times[i]).getTime() <= now) best = i;
+      const stamp = String(times[i]).slice(0, 13);
+      if (stamp <= key) best = i;
       else break;
     }
     return best;
@@ -1603,7 +1734,7 @@ input { font-family: inherit; }
 
     if (today) $("dial-time").textContent = dialClock(new Date(), place.timezone);
     else {
-      const p = partsInTZ(new Date(daily.time[i] + "T12:00:00"), place.timezone);
+      const p = calendarParts(daily.time[i]);
       $("dial-time").textContent = (p.weekday || "").toUpperCase() + " " + (p.month || "").toUpperCase() + " " + p.day;
     }
   }
@@ -1612,8 +1743,7 @@ input { font-family: inherit; }
     const d = data.daily;
     let html = "";
     for (let i = 0; i < d.time.length; i++) {
-      const dt = new Date(d.time[i] + "T12:00:00");
-      const p = partsInTZ(dt, place.timezone);
+      const p = calendarParts(d.time[i]);
       const name = dayIsToday(i) ? "Today" : p.weekday;
       const date = dayIsToday(i) ? "" : p.month + " " + p.day;
       html += `<button class="day-chip${i === selectedDay ? " sel" : ""}" data-day="${i}">
@@ -1623,6 +1753,12 @@ input { font-family: inherit; }
       </button>`;
     }
     $("daily-strip").innerHTML = html;
+    const chip = $("daily-strip").querySelector(".day-chip.sel");
+    if (chip && chip.offsetWidth) {
+      const strip = $("daily-strip");
+      const left = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+      strip.scrollLeft = Math.max(0, left);
+    }
   }
 
   function renderHourlyStrip() {
@@ -1636,7 +1772,7 @@ input { font-family: inherit; }
       const isNow = today && i === curH;
       const info = wxInfo(data.hourly.weather_code[i], data.hourly.is_day[i]);
       html += `<div class="hour-chip">
-        <div class="ht">${hourLabel(new Date(t), place.timezone, isNow)}</div>
+        <div class="ht">${wallHourLabel(t, isNow)}</div>
         <div class="hi">${iconSVG(info.icon, 24)}</div>
         <div class="hv">${fmtTemp(data.hourly.temperature_2m[i])}</div>
       </div>`;
@@ -1662,28 +1798,64 @@ input { font-family: inherit; }
     bindCardEvents();
   }
 
+  function precipChanceHtml(v) {
+    if (v == null || Number.isNaN(Number(v))) return `<div class="fhpct"></div>`;
+    const n = Math.round(Number(v));
+    return `<div class="fhpct${n <= 0 ? " zero" : ""}"><span class="k">Chance</span>${n}%</div>`;
+  }
+  function hourlyBreakdown(dayIndex) {
+    const hourly = data.hourly;
+    const day = data.daily && data.daily.time[dayIndex];
+    if (!hourly || !hourly.time || !day) {
+      return `<p class="fh-empty">Hourly forecast is not available for this day.</p>`;
+    }
+    const today = dayIsToday(dayIndex);
+    const curH = today ? nowIdx() : -1;
+    let html = "";
+    let count = 0;
+    hourly.time.forEach((t, i) => {
+      if (!String(t).startsWith(day)) return;
+      count++;
+      const isNow = i === curH;
+      const past = today && curH >= 0 && i < curH;
+      const info = wxInfo(hourly.weather_code[i], hourly.is_day[i]);
+      const pop = hourly.precipitation_probability ? hourly.precipitation_probability[i] : null;
+      html += `<div class="fhour${isNow ? " now" : ""}${past ? " past" : ""}"${isNow ? ' data-now="1"' : ""}>
+        <div class="fht">${wallHourLabel(t, isNow)}</div>
+        <div class="fhi">${iconSVG(info.icon, 26)}</div>
+        <div class="fhcond">${esc(info.label)}</div>
+        <div class="fhtemp">${fmtTemp(hourly.temperature_2m[i])}</div>
+        ${precipChanceHtml(pop)}
+      </div>`;
+    });
+    if (!count) return `<p class="fh-empty">Hourly forecast is not available for this day.</p>`;
+    return `<div class="fhours-scroll">${html}</div>`;
+  }
   function card7() {
     const d = data.daily;
     const n = Math.min(forecastDaysShown, d.time.length);
     let rows = "";
     for (let i = 0; i < n; i++) {
-      const dt = new Date(d.time[i] + "T12:00:00");
-      const p = partsInTZ(dt, place.timezone);
+      const p = calendarParts(d.time[i]);
       const name = dayIsToday(i) ? "Today" : weekdayLong(p.weekday);
       const date = p.month + " " + p.day;
       const info = wxInfo(d.weather_code[i], 1);
       const ch = Math.round(d.precipitation_probability_max[i] || 0);
-      rows += `<div class="frow">
-        <div><div class="fd">${name}</div><div class="fdate">${date}</div></div>
+      const open = expandedDay === i;
+      rows += `<button type="button" class="frow${open ? " open" : ""}" data-fday="${i}" aria-expanded="${open ? "true" : "false"}"${open ? ` aria-controls="fhours-${i}"` : ""}>
+        <div><div class="fd">${esc(name)}</div><div class="fdate">${esc(date)}</div></div>
         <div class="fico">${iconSVG(info.icon, 28)}${ch > 0 ? `<div class="fpct">${ch}%</div>` : ""}</div>
         <div><div class="fhi">${fmtTemp(d.temperature_2m_max[i])}</div><div class="flo">${fmtTemp(d.temperature_2m_min[i])}</div></div>
-      </div>`;
+        <svg class="fchev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>`;
+      if (open) rows += `<div class="fhours" id="fhours-${i}">${hourlyBreakdown(i)}</div>`;
     }
     const more = d.time.length > 7
-      ? `<button class="more-btn" id="btn-more">${forecastDaysShown > 7 ? "Less" : "More"} <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="${forecastDaysShown > 7 ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`
+      ? `<button type="button" class="more-btn" id="btn-more">${forecastDaysShown > 7 ? "Less" : "More"} <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="${forecastDaysShown > 7 ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`
       : "";
-    return `<div class="card">
+    return `<div class="card" id="card-forecast">
       <div class="card-h"><div class="card-title">${calendarIco()} 7-DAY FORECAST</div></div>
+      <p class="fh-hint">Tap a day for its hourly forecast</p>
       ${rows}${more}
     </div>`;
   }
@@ -1786,7 +1958,7 @@ input { font-family: inherit; }
       return `<div class="pbar" style="height:${h}%" title="${vals[n]}"></div>`;
     }).join("");
     const first = sampled[0], last = sampled[sampled.length - 1], mid = sampled[Math.floor(sampled.length / 2)];
-    const lab = (i) => hourLabel(new Date(data.hourly.time[i]), place.timezone, false);
+    const lab = (i) => wallHourLabel(data.hourly.time[i], false);
     const total = data.daily.precipitation_sum[selectedDay];
     const chance = data.daily.precipitation_probability_max[selectedDay] || 0;
     return `<div class="card">
@@ -1937,9 +2109,53 @@ input { font-family: inherit; }
     </div>`;
   }
 
+  function alignHourlyNow() {
+    const view = $("view-forecast");
+    if (!view || !view.classList.contains("on")) return;
+    const scroller = document.querySelector(".fhours-scroll");
+    if (!scroller) return;
+    const nowEl = scroller.querySelector("[data-now]");
+    if (!nowEl || !nowEl.offsetWidth) return;
+    scroller.scrollLeft = Math.max(0, nowEl.offsetLeft - 6);
+  }
+  function revealOpenDay() {
+    const row = document.querySelector(".frow.open");
+    const panel = document.querySelector(".fhours");
+    const scroller = $("forecast-scroll");
+    if (!row || !panel || !scroller) return;
+    const header = 72;
+    const pad = 10;
+    const origin = scroller.getBoundingClientRect().top;
+    const rowTop = row.getBoundingClientRect().top - origin + scroller.scrollTop;
+    const panelBottom = panel.getBoundingClientRect().bottom - origin + scroller.scrollTop;
+    const viewTop = scroller.scrollTop + header;
+    const viewBottom = scroller.scrollTop + scroller.clientHeight - pad;
+    if (rowTop < viewTop) scroller.scrollTop = Math.max(0, rowTop - header);
+    else if (panelBottom > viewBottom) scroller.scrollTop = Math.max(0, panelBottom - scroller.clientHeight + pad);
+  }
+  function selectForecastDay(i, opts) {
+    const toggle = opts && opts.toggle;
+    if (toggle && expandedDay === i) expandedDay = null;
+    else {
+      expandedDay = i;
+      selectedDay = i;
+    }
+    renderDial();
+    renderDailyStrip();
+    renderHourlyStrip();
+    renderCards();
+    if (opts && opts.reveal && expandedDay != null) revealOpenDay();
+  }
   function bindCardEvents() {
     const more = $("btn-more");
-    if (more) more.onclick = () => { forecastDaysShown = forecastDaysShown > 7 ? 7 : 14; renderCards(); };
+    if (more) more.onclick = () => {
+      forecastDaysShown = forecastDaysShown > 7 ? 7 : 14;
+      renderCards();
+    };
+    document.querySelectorAll("#cards .frow").forEach(row => {
+      row.onclick = () => selectForecastDay(Number(row.dataset.fday), { toggle: true, reveal: true });
+    });
+    alignHourlyNow();
     const seg = $("sum-seg");
     if (seg) seg.onclick = (e) => {
       const b = e.target.closest("button");
@@ -2358,6 +2574,7 @@ input { font-family: inherit; }
     });
     $("tabbar").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
     $("tabbar").classList.remove("light");
+    if (name === "forecast") requestAnimationFrame(alignHourlyNow);
     if (name === "radar") ensureMap();
     if (name === "locations") { renderFavorites(); refreshSnippets(); }
     if (name === "settings") applySettingsUI();
@@ -2374,11 +2591,7 @@ input { font-family: inherit; }
   $("daily-strip").addEventListener("click", (e) => {
     const b = e.target.closest("[data-day]");
     if (!b) return;
-    selectedDay = Number(b.dataset.day);
-    renderDial();
-    renderDailyStrip();
-    renderHourlyStrip();
-    renderCards();
+    selectForecastDay(Number(b.dataset.day));
   });
   $("forecast-scroll").addEventListener("scroll", () => {
     $("fc-header").classList.toggle("compact", $("forecast-scroll").scrollTop > 120);
