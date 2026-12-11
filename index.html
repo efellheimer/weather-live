@@ -624,14 +624,49 @@ input { font-family: inherit; }
   place-items: center;
   -webkit-user-select: none;
   user-select: none;
+  touch-action: manipulation;
 }
+.loc-row.open .swipe-del { z-index: 2; }
 .loc-empty {
-  padding: 28px 24px;
+  padding: 36px 24px 24px;
   text-align: center;
   color: rgba(255,255,255,.7);
   font-size: 16px;
   line-height: 1.4;
 }
+.loc-empty-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 6px;
+}
+.loc-empty-sub { color: rgba(255,255,255,.62); margin-bottom: 18px; }
+.loc-empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 280px;
+  margin: 0 auto;
+}
+.loc-empty-btn, .loc-delete-all {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: 600;
+  padding: 10px 16px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.loc-empty-btn { background: rgba(255,255,255,.14); color: #fff; }
+.loc-empty-btn.primary { background: #0a84ff; }
+.loc-delete-all {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  background: #ff3b30;
+  color: #fff;
+}
+.loc-delete-all[hidden] { display: none !important; }
 .loc-item, .sug-item {
   background: #102048;
   border-radius: 0;
@@ -696,6 +731,7 @@ input { font-family: inherit; }
   background: transparent;
   color: #fff;
   position: relative;
+  touch-action: manipulation;
 }
 .loc-item .del span {
   width: 28px; height: 28px; border-radius: 50%;
@@ -704,7 +740,6 @@ input { font-family: inherit; }
   font-size: 20px; font-weight: 700; line-height: 28px;
   display: grid; place-items: center;
 }
-.loc-item .del-spacer { width: 44px; height: 44px; }
 .loc-item .handle { color: rgba(255,255,255,.45); cursor: grab; touch-action: none; }
 .sug-item { grid-template-columns: 1fr; }
 .sug-item .sname { font-size: 18px; font-weight: 600; color: #fff; }
@@ -1018,7 +1053,7 @@ input { font-family: inherit; }
     </div>
   </section>
 
-  <section id="view-locations">
+  <section id="view-locations" data-build="loc-delete-2">
     <div class="loc-head">
       <button class="edit-pill" id="btn-edit-locs">Edit</button>
       <h2>Locations</h2>
@@ -1026,6 +1061,7 @@ input { font-family: inherit; }
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3-3"/></svg>
         <input id="loc-search" type="search" placeholder="Add location" autocomplete="off">
       </div>
+      <button type="button" class="loc-delete-all" id="btn-delete-all" hidden>Delete all</button>
     </div>
     <div class="loc-scroll">
       <div id="loc-results"></div>
@@ -1266,6 +1302,58 @@ input { font-family: inherit; }
     } catch (e) { return defaultSettings(); }
   }
   function saveSettings() { localStorage.setItem("wl-settings", JSON.stringify(settings)); }
+  function isGeoEntry(f) {
+    if (!f || typeof f !== "object") return false;
+    if (f.isGeo === true) return true;
+    const id = String(f.id == null ? "" : f.id);
+    if (id === "geo" || id === "current-location") return true;
+    if (id.startsWith("geo_") || id.startsWith("geo-")) return true;
+    const name = String(f.name || "").trim().toLowerCase();
+    return name === "current location" || name === "my location";
+  }
+  function near1km(lat1, lon1, lat2, lon2) {
+    return Math.abs(Number(lat1) - Number(lat2)) <= 0.01 && Math.abs(Number(lon1) - Number(lon2)) <= 0.01;
+  }
+  function dedupeFavorites(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    let geoAt = -1;
+    list.forEach(raw => {
+      if (!raw || typeof raw !== "object") return;
+      const lat = Number(raw.latitude);
+      const lon = Number(raw.longitude);
+      if (!isFinite(lat) || !isFinite(lon)) return;
+      const f = { ...raw, latitude: lat, longitude: lon };
+      if (isGeoEntry(f)) {
+        const geo = { ...f, id: "geo", isGeo: true };
+        if (geoAt < 0) {
+          geoAt = out.length;
+          out.push(geo);
+        } else {
+          out[geoAt] = geo;
+        }
+        return;
+      }
+      const id = f.id == null || f.id === "" ? "" : String(f.id);
+      const nameKey = String(f.name || "").trim().toLowerCase();
+      const dup = out.some(o => {
+        if (isGeoEntry(o)) return false;
+        if (id && String(o.id) === id) return true;
+        if (!nameKey) return false;
+        return String(o.name || "").trim().toLowerCase() === nameKey &&
+          near1km(o.latitude, o.longitude, lat, lon);
+      });
+      if (dup) return;
+      if (!id) f.id = (nameKey || "place").replace(/\s+/g, "-") + "_" + lat.toFixed(3) + "_" + lon.toFixed(3);
+      out.push(f);
+    });
+    return out;
+  }
+  function favSignature(list) {
+    return JSON.stringify((list || []).map(f => [
+      f && f.id, f && f.name, f && f.latitude, f && f.longitude, !!(f && f.isGeo)
+    ]));
+  }
   function loadFavorites() {
     try {
       const raw = localStorage.getItem("wl-favorites");
@@ -1275,7 +1363,13 @@ input { font-family: inherit; }
         return seed;
       }
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        const cleaned = dedupeFavorites(parsed);
+        if (favSignature(cleaned) !== favSignature(parsed)) {
+          localStorage.setItem("wl-favorites", JSON.stringify(cleaned));
+        }
+        return cleaned;
+      }
     } catch (e) {}
     const seed = DEFAULT_LOCATIONS.map(x => ({ ...x }));
     localStorage.setItem("wl-favorites", JSON.stringify(seed));
@@ -2244,9 +2338,6 @@ input { font-family: inherit; }
     window.__wlLocReady = true;
     renderFavorites();
   }
-  function isProtectedLoc(f) {
-    return !!(f && (f.isGeo || f.id === "geo"));
-  }
   function closeAllSwipes(except) {
     document.querySelectorAll(".loc-row.open").forEach(row => {
       if (except && row === except) return;
@@ -2258,64 +2349,104 @@ input { font-family: inherit; }
       }
     });
   }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
   let pendingUndo = null;
-  function deleteLocation(id) {
-    const idx = favorites.findIndex(f => f.id === id);
-    if (idx < 0) return;
-    const was = favorites[idx];
-    if (isProtectedLoc(was)) return;
-    const wasSelected = isCurrentLoc(was);
-    favorites.splice(idx, 1);
+  let lastDeleteKey = "";
+  let lastDeleteAt = 0;
+  function restoreUndo(undo) {
+    if (!undo || pendingUndo !== undo) return;
+    pendingUndo = null;
+    favorites = undo.snapshot.map(f => ({ ...f }));
     saveFavorites();
-    closeAllSwipes();
-    if (wasSelected) {
-      if (favorites.length) {
-        place = favorites[0];
-        saveSelected();
-        loadAll({ silent: true });
-      }
+    if (undo.wasSelected && undo.prevPlace) {
+      place = undo.prevPlace;
+      saveSelected();
+      loadAll({ silent: true });
     }
     renderFavorites();
-    pendingUndo = { was, idx, wasSelected };
-    const emptyNote = favorites.length ? "" : " Add a location above.";
-    toast("Deleted " + was.name + "." + emptyNote, {
+    refreshSnippets();
+  }
+  function deleteLocation(id) {
+    const key = String(id);
+    const now = Date.now();
+    if (key === lastDeleteKey && now - lastDeleteAt < 450) return;
+    const target = favorites.find(f => String(f.id) === key);
+    if (!target) return;
+    lastDeleteKey = key;
+    lastDeleteAt = now;
+    const snapshot = favorites.map(f => ({ ...f }));
+    const prevPlace = place;
+    const dropGeo = isGeoEntry(target);
+    const wasSelected = favorites.some(f => (String(f.id) === key || (dropGeo && isGeoEntry(f))) && isCurrentLoc(f));
+    favorites = favorites.filter(f => String(f.id) !== key && !(dropGeo && isGeoEntry(f)));
+    saveFavorites();
+    closeAllSwipes();
+    window.__wlSuppressTap = true;
+    setTimeout(() => { window.__wlSuppressTap = false; }, 400);
+    if (wasSelected && favorites.length) {
+      place = favorites[0];
+      saveSelected();
+      loadAll({ silent: true });
+    }
+    renderFavorites();
+    const undo = { snapshot, prevPlace, wasSelected };
+    pendingUndo = undo;
+    const emptyNote = favorites.length ? "" : " Add a location, or use your current location.";
+    toast("Deleted " + target.name + "." + emptyNote, {
       undo: true,
       ms: 5000,
-      onUndo: () => {
-        if (!pendingUndo) return;
-        const u = pendingUndo;
-        pendingUndo = null;
-        if (favorites.some(f => f.id === u.was.id)) return;
-        favorites.splice(Math.min(u.idx, favorites.length), 0, u.was);
-        saveFavorites();
-        if (u.wasSelected) {
-          place = u.was;
-          saveSelected();
-          loadAll({ silent: true });
-        }
-        renderFavorites();
-        refreshSnippets();
-      }
+      onUndo: () => restoreUndo(undo)
+    });
+  }
+  function deleteAllLocations() {
+    if (!favorites.length) return;
+    if (!window.confirm("Delete all locations?")) return;
+    const snapshot = favorites.map(f => ({ ...f }));
+    favorites = [];
+    saveFavorites();
+    locEdit = false;
+    closeAllSwipes();
+    renderFavorites();
+    const undo = { snapshot, prevPlace: place, wasSelected: false };
+    pendingUndo = undo;
+    toast("Deleted all locations.", {
+      undo: true,
+      ms: 5000,
+      onUndo: () => restoreUndo(undo)
     });
   }
 
+  function syncLocChrome() {
+    const pill = $("btn-edit-locs");
+    const clear = $("btn-delete-all");
+    const has = favorites.length > 0;
+    if (!has) locEdit = false;
+    if (pill) {
+      pill.hidden = !has;
+      pill.textContent = locEdit ? "Done" : "Edit";
+    }
+    if (clear) clear.hidden = !has || !locEdit;
+  }
   function renderFavorites() {
     const box = $("fav-list");
     if (!box) return;
+    syncLocChrome();
     if (!favorites.length) {
-      box.innerHTML = `<div class="loc-empty">No saved locations.<br>Add one above to see the forecast.</div>`;
-      const pill = $("btn-edit-locs");
-      if (pill) {
-        pill.textContent = "Edit";
-        locEdit = false;
-        pill.hidden = true;
-      }
+      box.innerHTML = `<div class="loc-empty">
+        <p class="loc-empty-title">No saved locations</p>
+        <p class="loc-empty-sub">Add a location, or use your current location.</p>
+        <div class="loc-empty-actions">
+          <button type="button" class="loc-empty-btn" data-empty-add="1">Add location</button>
+          <button type="button" class="loc-empty-btn primary" data-empty-geo="1">Use my current location</button>
+        </div>
+      </div>`;
       return;
-    }
-    const pill = $("btn-edit-locs");
-    if (pill) {
-      pill.hidden = false;
-      pill.textContent = locEdit ? "Done" : "Edit";
     }
     const rows = favorites.map((f) => {
       const sn = locSnippets[f.id] || {};
@@ -2326,21 +2457,22 @@ input { font-family: inherit; }
       }
       const info = wxInfo(sn.code, sn.isDay);
       const cur = isCurrentLoc(f);
-      const region = regionLine(f);
+      const region = esc(regionLine(f));
       const edit = locEdit;
-      const locked = isProtectedLoc(f);
-      const del = (edit && !locked) ? `<button class="del" data-del="${f.id}" aria-label="Delete ${f.name}"><span>−</span></button>` : (edit ? `<span class="del-spacer"></span>` : "");
-      const handle = edit ? `<button class="handle" data-handle="${f.id}" aria-label="Reorder">☰</button>` : "";
-      const swipeBtn = locked ? "" : `<button type="button" class="swipe-del" data-del="${f.id}" aria-label="Delete ${f.name}">Delete</button>`;
-      return `<div class="loc-row${locked ? " locked" : ""}" data-id="${f.id}">
+      const id = esc(f.id);
+      const name = esc(f.name);
+      const del = edit ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${name}"><span>−</span></button>` : "";
+      const handle = edit ? `<button type="button" class="handle" data-handle="${id}" aria-label="Reorder">☰</button>` : "";
+      const swipeBtn = `<button type="button" class="swipe-del" data-del="${id}" aria-label="Delete ${name}">Delete</button>`;
+      return `<div class="loc-row" data-id="${id}">
         ${swipeBtn}
-        <div class="loc-item${edit ? " editing" : ""}${cur ? " current" : ""}" data-id="${f.id}">
+        <div class="loc-item${edit ? " editing" : ""}${cur ? " current" : ""}" data-id="${id}">
         ${del}
         <div class="lico">${iconSVG(info.icon || "cloud", 32)}</div>
-        <div class="ltext" data-id="${f.id}">
+        <div class="ltext" data-id="${id}">
           <div class="lregion">${cur ? `<span class="arr">➤</span> ` : ""}${region}</div>
-          <div class="lname">${f.name}</div>
-          <div class="lcond">${sn.code == null && sn.temp == null ? " " : info.label}</div>
+          <div class="lname">${name}</div>
+          <div class="lcond">${sn.code == null && sn.temp == null ? " " : esc(info.label)}</div>
         </div>
         <div class="ltemp">${sn.temp == null ? " " : fmtTemp(sn.temp)}</div>
         ${handle}
@@ -2376,19 +2508,44 @@ input { font-family: inherit; }
 
   function addOrSelect(p, opts) {
     const go = !opts || opts.go !== false;
-    const id = p.id || (p.name + "_" + p.latitude.toFixed(3) + "_" + p.longitude.toFixed(3));
-    const loc = { ...p, id };
+    const loc = { ...p };
+    loc.latitude = Number(loc.latitude);
+    loc.longitude = Number(loc.longitude);
+    if (!isFinite(loc.latitude) || !isFinite(loc.longitude)) return;
     if (!loc.admin1Short && loc.admin1) loc.admin1Short = STATE_ABBR[loc.admin1] || "";
     if (!loc.countryShort && (loc.country === "United States" || loc.country === "United States of America")) loc.countryShort = "USA";
-    const existing = favorites.find(f => f.latitude.toFixed(3) === loc.latitude.toFixed(3) && f.longitude.toFixed(3) === loc.longitude.toFixed(3));
-    if (!existing) {
-      favorites.push(loc);
+    let selected = loc;
+    if (isGeoEntry(loc)) {
+      loc.id = "geo";
+      loc.isGeo = true;
+      const idx = favorites.findIndex(isGeoEntry);
+      if (idx >= 0) favorites[idx] = loc;
+      else favorites.push(loc);
+      favorites = dedupeFavorites(favorites);
       saveFavorites();
+      selected = favorites.find(isGeoEntry) || loc;
+    } else {
+      if (!loc.id) loc.id = (loc.name || "place") + "_" + loc.latitude.toFixed(3) + "_" + loc.longitude.toFixed(3);
+      const nameKey = String(loc.name || "").trim().toLowerCase();
+      const existing = favorites.find(f => {
+        if (isGeoEntry(f)) return false;
+        const samePoint = Number(f.latitude).toFixed(3) === loc.latitude.toFixed(3) &&
+          Number(f.longitude).toFixed(3) === loc.longitude.toFixed(3);
+        if (samePoint) return true;
+        return !!nameKey && String(f.name || "").trim().toLowerCase() === nameKey &&
+          near1km(f.latitude, f.longitude, loc.latitude, loc.longitude);
+      });
+      if (existing) selected = existing;
+      else {
+        favorites.push(loc);
+        saveFavorites();
+        selected = loc;
+      }
     }
     $("loc-search").value = "";
     $("loc-results").innerHTML = "";
     if (go) {
-      place = existing || loc;
+      place = selected;
       saveSelected();
       switchTab("forecast");
       loadAll();
@@ -2618,7 +2775,7 @@ input { font-family: inherit; }
       timezone: decodeURIComponent(b.dataset.tz || "auto")
     }, { go: false });
   });
-  $("fav-list").addEventListener("click", (e) => {
+  function onFavClick(e) {
     const del = e.target.closest("[data-del]");
     if (del) {
       e.preventDefault();
@@ -2626,25 +2783,42 @@ input { font-family: inherit; }
       deleteLocation(del.dataset.del);
       return;
     }
+    if (e.target.closest("[data-empty-add]")) {
+      e.preventDefault();
+      const input = $("loc-search");
+      if (input) input.focus();
+      return;
+    }
+    if (e.target.closest("[data-empty-geo]")) {
+      e.preventDefault();
+      useGeo();
+      return;
+    }
     if (e.target.closest("[data-handle]")) return;
     if (locEdit) return;
     if (window.__wlSuppressTap) { window.__wlSuppressTap = false; return; }
-    const openRow = e.target.closest(".loc-row.open");
     if (document.querySelector(".loc-row.open") && !e.target.closest(".swipe-del")) {
       closeAllSwipes();
       return;
     }
     const pick = e.target.closest(".loc-row, .loc-item");
     if (pick && pick.dataset.id) {
-      const f = favorites.find(x => x.id === pick.dataset.id);
+      const f = favorites.find(x => String(x.id) === String(pick.dataset.id));
       if (f) { place = f; saveSelected(); switchTab("forecast"); loadAll(); }
     }
-  });
+  }
+  $("fav-list").addEventListener("click", onFavClick);
+  $("fav-list").addEventListener("touchend", (e) => {
+    if (!e.target.closest("[data-del]")) return;
+    e.preventDefault();
+    onFavClick(e);
+  }, { passive: false });
   $("btn-edit-locs").addEventListener("click", () => {
     locEdit = !locEdit;
     closeAllSwipes();
     renderFavorites();
   });
+  $("btn-delete-all").addEventListener("click", deleteAllLocations);
 
   (function bindLocSwipe() {
     const box = $("fav-list");
@@ -2664,7 +2838,7 @@ input { font-family: inherit; }
       if (locEdit) return;
       if (e.target.closest(".swipe-del, .del, .handle")) return;
       const row = e.target.closest(".loc-row");
-      if (!row || row.classList.contains("locked")) return;
+      if (!row) return;
       const item = row.querySelector(".loc-item");
       if (!item) return;
       const p = pt(e, fromTouch);
@@ -2870,6 +3044,7 @@ input { font-family: inherit; }
   seedStars();
   applySettingsUI();
   $("city-name").textContent = place.name;
+  renderFavorites();
   loadAll().then(() => {
     window.__wlReady = true;
     document.documentElement.dataset.ready = "1";
