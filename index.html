@@ -42,6 +42,7 @@ body {
   margin: 0 auto;
   position: relative;
   overflow: hidden;
+  overscroll-behavior-x: none;
   background: #1a6fb8;
 }
 button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
@@ -144,15 +145,49 @@ input { font-family: inherit; }
 }
 .fc-header.compact .sub { max-height: 20px; opacity: 1; margin-top: 1px; }
 
+.forecast-pager {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  will-change: transform;
+}
 .forecast-scroll {
   position: absolute; inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-x: none;
   -webkit-overflow-scrolling: touch;
-  padding: calc(56px + env(safe-area-inset-top, 0px)) 0 20px;
+  padding: calc(56px + env(safe-area-inset-top, 0px)) 0 40px;
   scrollbar-width: none;
 }
 .forecast-scroll::-webkit-scrollbar { display: none; }
+.place-dots {
+  position: absolute;
+  left: 0; right: 0;
+  bottom: 8px;
+  z-index: 28;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 16px;
+  pointer-events: none;
+}
+.place-dots[hidden] { display: none !important; }
+.place-dots i {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: rgba(255,255,255,.42);
+  box-shadow: 0 1px 2px rgba(0,0,0,.35);
+}
+.place-dots i.on { background: #fff; width: 7px; height: 7px; }
+.place-dots .place-count {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .03em;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0,0,0,.45);
+}
 
 .hero {
   min-height: calc(100% - 4px);
@@ -164,6 +199,7 @@ input { font-family: inherit; }
 .dial {
   width: 318px; height: 318px;
   position: relative;
+  touch-action: pan-y;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 42%, #1a3f78 0%, var(--navy) 72%);
   box-shadow:
@@ -233,9 +269,11 @@ input { font-family: inherit; }
   display: flex;
   gap: 4px;
   overflow-x: auto;
+  overscroll-behavior-x: none;
   padding: 4px 14px 10px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
 }
 .strip::-webkit-scrollbar { display: none; }
 .day-chip {
@@ -334,9 +372,11 @@ input { font-family: inherit; }
   display: flex;
   gap: 6px;
   overflow-x: auto;
+  overscroll-behavior-x: none;
   padding: 2px 0 6px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   scroll-snap-type: x proximity;
 }
 .fhours-scroll::-webkit-scrollbar { display: none; }
@@ -958,13 +998,14 @@ input { font-family: inherit; }
 </head>
 <body>
 <div id="app">
-  <section id="view-forecast" class="on">
+  <section id="view-forecast" class="on" data-build="forecast-pager-3">
     <div class="sky" id="sky">
       <div class="stars" id="stars"></div>
       <div class="cloud c1"></div>
       <div class="cloud c2"></div>
       <div class="cloud c3"></div>
     </div>
+    <div class="forecast-pager" id="forecast-pager">
     <header class="fc-header" id="fc-header">
       <button class="icon-btn" id="btn-locate" aria-label="Current location">
         <svg width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3.2 20.4 21l-8.4-3.6L3.6 21 12 3.2z"/></svg>
@@ -1007,6 +1048,8 @@ input { font-family: inherit; }
       </div>
       <div class="cards" id="cards"></div>
     </div>
+    </div>
+    <div class="place-dots" id="place-dots" hidden></div>
     <div class="loading-mask" id="loading-mask"><div class="spinner"></div></div>
   </section>
 
@@ -1695,12 +1738,15 @@ input { font-family: inherit; }
 
   function showLoading(on) { $("loading-mask").classList.toggle("on", !!on); }
 
+  let loadGen = 0;
   async function loadAll(opts) {
+    const gen = ++loadGen;
     const silent = opts && opts.silent;
     if (!silent) showLoading(true);
     $("error-banner").classList.remove("on");
     try {
       const res = await fetchWeather(place);
+      if (gen !== loadGen) return;
       data = res.w;
       aqiData = res.a;
       if (data.timezone) place.timezone = data.timezone;
@@ -1711,11 +1757,12 @@ input { font-family: inherit; }
       refreshSnippets();
       maybeWarn();
     } catch (err) {
+      if (gen !== loadGen) return;
       console.error(err);
       $("error-banner").textContent = "Could not load live weather. Check your connection and try Refresh in Settings.";
       $("error-banner").classList.add("on");
     } finally {
-      showLoading(false);
+      if (gen === loadGen) showLoading(false);
     }
   }
 
@@ -1781,9 +1828,18 @@ input { font-family: inherit; }
     return { Day: findHour(14), Evening: findHour(19), Night: nightIdx, Morning: mornIdx };
   }
 
+  let renderedPlaceId = null;
   function renderAll() {
     if (!data) return;
     $("city-name").textContent = place.name;
+    const placeKey = place && place.id != null ? String(place.id) : "";
+    if (placeKey !== renderedPlaceId) {
+      const scroller = $("forecast-scroll");
+      if (scroller) scroller.scrollTop = 0;
+      const header = $("fc-header");
+      if (header) header.classList.remove("compact");
+      renderedPlaceId = placeKey;
+    }
     renderDial();
     renderDailyStrip();
     renderHourlyStrip();
@@ -2433,7 +2489,59 @@ input { font-family: inherit; }
     }
     if (clear) clear.hidden = !has || !locEdit;
   }
+  function pagerIndex() {
+    if (!place || !favorites.length) return -1;
+    let i = favorites.findIndex(f => place.id != null && String(f.id) === String(place.id));
+    if (i >= 0) return i;
+    i = favorites.findIndex(f => isCurrentLoc(f));
+    if (i >= 0) return i;
+    const name = String(place.name || "").trim().toLowerCase();
+    return favorites.findIndex(f =>
+      name && String(f.name || "").trim().toLowerCase() === name &&
+      near1km(f.latitude, f.longitude, place.latitude, place.longitude)
+    );
+  }
+  function alignPlaceToFavorites() {
+    if (!favorites.length || !place) return;
+    const i = pagerIndex();
+    if (i < 0) {
+      place = favorites[0];
+      saveSelected();
+      return;
+    }
+    const fav = favorites[i];
+    const same = String(fav.id) === String(place.id) && fav.name === place.name &&
+      Number(fav.latitude) === Number(place.latitude) && Number(fav.longitude) === Number(place.longitude);
+    if (same) return;
+    const tz = place.timezone;
+    place = { ...fav };
+    if ((!place.timezone || place.timezone === "auto") && tz) place.timezone = tz;
+    saveSelected();
+  }
+  function renderPlaceDots() {
+    const box = $("place-dots");
+    if (!box) return;
+    const n = favorites.length;
+    const idx = pagerIndex();
+    if (n < 1 || idx < 0) {
+      box.hidden = true;
+      box.innerHTML = "";
+      box.removeAttribute("aria-label");
+      return;
+    }
+    box.hidden = false;
+    const name = favorites[idx] && favorites[idx].name ? favorites[idx].name : "Location";
+    box.setAttribute("aria-label", name + ", " + (idx + 1) + " of " + n);
+    if (n > 12) {
+      box.innerHTML = `<span class="place-count">${idx + 1} / ${n}</span>`;
+      return;
+    }
+    box.innerHTML = favorites.map((f, i) =>
+      `<i class="${i === idx ? "on" : ""}" title="${esc(f.name)}"></i>`
+    ).join("");
+  }
   function renderFavorites() {
+    renderPlaceDots();
     const box = $("fav-list");
     if (!box) return;
     syncLocChrome();
@@ -2725,6 +2833,189 @@ input { font-family: inherit; }
     }
   }
 
+  function selectPlace(f) {
+    if (!f) return;
+    place = f;
+    saveSelected();
+    const scroller = $("forecast-scroll");
+    if (scroller) scroller.scrollTop = 0;
+    const header = $("fc-header");
+    if (header) header.classList.remove("compact");
+    const pager = $("forecast-pager");
+    if (pager) {
+      pager.style.transition = "none";
+      pager.style.transform = "translate3d(0,0,0)";
+      pager.style.opacity = "1";
+    }
+    $("city-name").textContent = f.name;
+    renderPlaceDots();
+    loadAll();
+  }
+  function forecastPagerBlocked(target) {
+    return !!(target && target.closest && target.closest(".strip, .fhours-scroll, .dial, .fc-header button, .icon-seg, a, input, select, textarea"));
+  }
+  let pagerBusy = false;
+  function snapPager(dx) {
+    const pager = $("forecast-pager");
+    if (!pager) return;
+    pager.style.transition = "transform .22s ease-out";
+    pager.style.transform = "translate3d(" + (dx || 0) + "px,0,0)";
+  }
+  function showForecastPlace(f) {
+    place = f;
+    saveSelected();
+    const scroller = $("forecast-scroll");
+    if (scroller) scroller.scrollTop = 0;
+    const header = $("fc-header");
+    if (header) header.classList.remove("compact");
+    $("city-name").textContent = f.name;
+    const temp = $("temp-now");
+    if (temp) temp.textContent = "—";
+    const cond = $("cond");
+    if (cond) cond.textContent = "";
+    ["daily-strip", "hourly-strip", "cards"].forEach(id => {
+      const el = $(id);
+      if (el) el.innerHTML = "";
+    });
+    renderPlaceDots();
+    const pager = $("forecast-pager");
+    if (pager) {
+      pager.style.transition = "none";
+      pager.style.opacity = "0";
+      pager.style.transform = "translate3d(0,0,0)";
+      requestAnimationFrame(() => {
+        pager.style.transition = "opacity .16s ease";
+        pager.style.opacity = "1";
+        pagerBusy = false;
+      });
+    } else {
+      pagerBusy = false;
+    }
+    loadAll({ silent: true });
+  }
+  function bindForecastPager() {
+    const root = $("forecast-pager");
+    if (!root) return;
+    let g = null;
+    function point(e, fromTouch) {
+      if (fromTouch) {
+        const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+        if (!t) return null;
+        return { x: t.clientX, y: t.clientY };
+      }
+      return { x: e.clientX, y: e.clientY };
+    }
+    function resist(dx) {
+      const n = favorites.length;
+      const idx = pagerIndex();
+      if (n < 2 || idx < 0) return dx * 0.22;
+      if (dx > 0 && idx === 0) return dx * 0.3;
+      if (dx < 0 && idx === n - 1) return dx * 0.3;
+      return dx;
+    }
+    function start(e, fromTouch) {
+      if (pagerBusy) return;
+      if (fromTouch && e.touches && e.touches.length > 1) return;
+      if (forecastPagerBlocked(e.target)) {
+        g = { ignore: true };
+        return;
+      }
+      const p = point(e, fromTouch);
+      if (!p) return;
+      g = { ignore: false, x: p.x, y: p.y, dx: 0, axis: null, t: Date.now(), lx: p.x, lt: Date.now(), v: 0, fromTouch };
+      if (!fromTouch && root.setPointerCapture) {
+        try { root.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+    }
+    function move(e, fromTouch) {
+      if (!g || g.ignore) return;
+      if (fromTouch && e.touches && e.touches.length > 1) {
+        g = null;
+        snapPager(0);
+        return;
+      }
+      const p = point(e, fromTouch);
+      if (!p) return;
+      const dx = p.x - g.x;
+      const dy = p.y - g.y;
+      const now = Date.now();
+      const dt = Math.max(1, now - g.lt);
+      g.v = (p.x - g.lx) / dt;
+      g.lx = p.x;
+      g.lt = now;
+      if (!g.axis) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        g.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+        if (g.axis !== "x") return;
+      }
+      if (g.axis !== "x") return;
+      if (e.cancelable) e.preventDefault();
+      g.dx = dx;
+      root.style.transition = "none";
+      root.style.transform = "translate3d(" + resist(dx) + "px,0,0)";
+    }
+    function end(e, fromTouch) {
+      if (!g) return;
+      const s = g;
+      g = null;
+      if (s.ignore || s.axis !== "x") return;
+      if (Math.abs(s.dx) > 10) {
+        window.__wlForecastSwipe = true;
+        setTimeout(() => { window.__wlForecastSwipe = false; }, 450);
+      }
+      const n = favorites.length;
+      const idx = pagerIndex();
+      const w = root.offsetWidth || 320;
+      let dir = 0;
+      if (n > 1 && idx >= 0) {
+        if (s.dx <= -56 || (s.dx < -24 && s.v < -0.45)) dir = 1;
+        else if (s.dx >= 56 || (s.dx > 24 && s.v > 0.45)) dir = -1;
+      }
+      const next = idx + dir;
+      if (!dir || next < 0 || next >= n) {
+        snapPager(0);
+        return;
+      }
+      pagerBusy = true;
+      const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduce) {
+        showForecastPlace(favorites[next]);
+        return;
+      }
+      root.style.transition = "transform .26s ease-out";
+      root.style.transform = "translate3d(" + (dir > 0 ? -w : w) + "px,0,0)";
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        root.removeEventListener("transitionend", onEnd);
+        showForecastPlace(favorites[next]);
+      };
+      const onEnd = (ev) => {
+        if (ev.target === root && ev.propertyName === "transform") finish();
+      };
+      root.addEventListener("transitionend", onEnd);
+      setTimeout(finish, 340);
+    }
+    root.addEventListener("touchstart", (e) => start(e, true), { passive: true });
+    root.addEventListener("touchmove", (e) => move(e, true), { passive: false });
+    root.addEventListener("touchend", (e) => end(e, true));
+    root.addEventListener("touchcancel", (e) => end(e, true));
+    root.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch") start(e, false); });
+    root.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") move(e, false); });
+    root.addEventListener("pointerup", (e) => { if (e.pointerType !== "touch") end(e, false); });
+    root.addEventListener("pointercancel", (e) => { if (e.pointerType !== "touch") end(e, false); });
+    const scroller = $("forecast-scroll");
+    if (scroller) {
+      scroller.addEventListener("click", (e) => {
+        if (!window.__wlForecastSwipe) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }, true);
+    }
+  }
+  bindForecastPager();
+
   function switchTab(name) {
     ["forecast", "radar", "locations", "settings"].forEach(t => {
       $("view-" + t).classList.toggle("on", t === name);
@@ -2804,7 +3095,7 @@ input { font-family: inherit; }
     const pick = e.target.closest(".loc-row, .loc-item");
     if (pick && pick.dataset.id) {
       const f = favorites.find(x => String(x.id) === String(pick.dataset.id));
-      if (f) { place = f; saveSelected(); switchTab("forecast"); loadAll(); }
+      if (f) { selectPlace(f); switchTab("forecast"); }
     }
   }
   $("fav-list").addEventListener("click", onFavClick);
@@ -3043,6 +3334,7 @@ input { font-family: inherit; }
   window.__wlReady = false;
   seedStars();
   applySettingsUI();
+  alignPlaceToFavorites();
   $("city-name").textContent = place.name;
   renderFavorites();
   loadAll().then(() => {
