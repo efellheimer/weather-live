@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-app-version="6">
+<html lang="en" data-app-version="7">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -14,7 +14,7 @@
 <title>Weather Live</title>
 <script>
 (function () {
-  var VERSION = "6";
+  var VERSION = "7";
   try {
     var u = new URL(location.href);
     u.searchParams.delete("v");
@@ -161,6 +161,16 @@ input { font-family: inherit; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.geo-tag {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  color: rgba(255,255,255,.82);
+  line-height: 1.2;
+  margin-bottom: 1px;
+}
+.geo-tag[hidden] { display: none !important; }
 .fc-header .sub {
   text-align: center;
   font-size: 12.5px;
@@ -211,6 +221,14 @@ input { font-family: inherit; }
   pointer-events: none;
 }
 .panel-preview[hidden] { display: none !important; }
+.panel-kicker {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,.75);
+  margin-bottom: 6px;
+}
 .panel-preview .panel-name {
   font-size: 28px;
   font-weight: 700;
@@ -827,6 +845,13 @@ input { font-family: inherit; }
   display: flex; align-items: center; gap: 4px;
 }
 .loc-item .lregion .arr { font-size: 11px; color: rgba(255,255,255,.62); margin-right: 1px; }
+.loc-item .lgeo {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,.78);
+}
 .loc-item .lname {
   font-size: 24px;
   font-weight: 650;
@@ -1082,7 +1107,7 @@ input { font-family: inherit; }
 </head>
 <body>
 <div id="app">
-  <section id="view-forecast" class="on" data-build="forecast-pager-6">
+  <section id="view-forecast" class="on" data-build="forecast-pager-7">
     <div class="sky" id="sky">
       <div class="stars" id="stars"></div>
       <div class="cloud c1"></div>
@@ -1094,6 +1119,7 @@ input { font-family: inherit; }
         <svg width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3.2 20.4 21l-8.4-3.6L3.6 21 12 3.2z"/></svg>
       </button>
       <div class="fc-title">
+        <div class="geo-tag" id="geo-tag" hidden>Current Location</div>
         <h1 id="city-name">Philadelphia</h1>
         <div class="sub" id="compact-sub"></div>
       </div>
@@ -1275,7 +1301,7 @@ input { font-family: inherit; }
           </div>
         </div>
         <p class="set-note">Toggles are saved on this device. Browser notifications are optional and only sent if you grant permission.</p>
-        <p class="set-note" id="app-version">Version 6</p>
+        <p class="set-note" id="app-version">Version 7</p>
 
         <div class="set-group">
           <button class="set-row refresh-row" id="btn-refresh">Refresh Weather</button>
@@ -1440,6 +1466,39 @@ input { font-family: inherit; }
     const name = String(f.name || "").trim().toLowerCase();
     return name === "current location" || name === "my location";
   }
+  function coordLabel(lat, lon) {
+    const a = Number(lat), b = Number(lon);
+    if (!isFinite(a) || !isFinite(b)) return "Current Location";
+    return a.toFixed(2) + ", " + b.toFixed(2);
+  }
+  function placeHeading(f) {
+    if (!f) return "";
+    const name = String(f.name || "").trim();
+    if (isGeoEntry(f) && (!name || name.toLowerCase() === "current location" || name.toLowerCase() === "my location")) {
+      return coordLabel(f.latitude, f.longitude);
+    }
+    return name;
+  }
+  function setCityHeader(f) {
+    const h = $("city-name");
+    const tag = $("geo-tag");
+    const title = placeHeading(f);
+    if (h && h.textContent !== title) h.textContent = title;
+    if (tag) tag.hidden = !isGeoEntry(f);
+  }
+  function loadGeoCache() {
+    try { return JSON.parse(localStorage.getItem("wl-geo-cache") || "null"); }
+    catch (e) { return null; }
+  }
+  function saveGeoCache(c) { localStorage.setItem("wl-geo-cache", JSON.stringify(c)); }
+  function pinGeoFirst(list) {
+    const i = list.findIndex(isGeoEntry);
+    if (i > 0) {
+      const [geo] = list.splice(i, 1);
+      list.unshift(geo);
+    }
+    return list;
+  }
   function near1km(lat1, lon1, lat2, lon2) {
     return Math.abs(Number(lat1) - Number(lat2)) <= 0.01 && Math.abs(Number(lon1) - Number(lon2)) <= 0.01;
   }
@@ -1476,7 +1535,21 @@ input { font-family: inherit; }
       if (!id) f.id = (nameKey || "place").replace(/\s+/g, "-") + "_" + lat.toFixed(3) + "_" + lon.toFixed(3);
       out.push(f);
     });
-    return out;
+    const geoIdx = out.findIndex(isGeoEntry);
+    if (geoIdx >= 0) {
+      const cached = loadGeoCache();
+      const g = out[geoIdx];
+      if (cached && cached.label && near1km(cached.latitude, cached.longitude, g.latitude, g.longitude)) {
+        out[geoIdx] = {
+          ...g,
+          name: cached.label,
+          admin1: cached.admin1 || g.admin1 || "",
+          admin1Short: cached.admin1Short || g.admin1Short || "",
+          country: cached.country || g.country || ""
+        };
+      }
+    }
+    return pinGeoFirst(out);
   }
   function favSignature(list) {
     return JSON.stringify((list || []).map(f => [
@@ -1917,7 +1990,7 @@ input { font-family: inherit; }
   let renderedPlaceId = null;
   function renderAll() {
     if (!data) return;
-    $("city-name").textContent = place.name;
+    setCityHeader(place);
     const placeKey = place && place.id != null ? String(place.id) : "";
     if (placeKey !== renderedPlaceId) {
       const scroller = $("forecast-scroll");
@@ -2652,10 +2725,12 @@ input { font-family: inherit; }
       }
       const info = wxInfo(sn.code, sn.isDay);
       const cur = isCurrentLoc(f);
-      const region = esc(regionLine(f));
+      const geo = isGeoEntry(f);
+      const region = geo ? "" : esc(regionLine(f));
       const edit = locEdit;
       const id = esc(f.id);
-      const name = esc(f.name);
+      const name = esc(placeHeading(f));
+      const tag = geo ? `<span class="lgeo">Current Location</span>` : region;
       const del = edit ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${name}"><span>−</span></button>` : "";
       const handle = edit ? `<button type="button" class="handle" data-handle="${id}" aria-label="Reorder">☰</button>` : "";
       const swipeBtn = `<button type="button" class="swipe-del" data-del="${id}" aria-label="Delete ${name}">Delete</button>`;
@@ -2665,7 +2740,7 @@ input { font-family: inherit; }
         ${del}
         <div class="lico">${iconSVG(info.icon || "cloud", 32)}</div>
         <div class="ltext" data-id="${id}">
-          <div class="lregion">${cur ? `<span class="arr">➤</span> ` : ""}${region}</div>
+          <div class="lregion">${cur ? `<span class="arr">➤</span> ` : ""}${tag}</div>
           <div class="lname">${name}</div>
           <div class="lcond">${sn.code == null && sn.temp == null ? " " : esc(info.label)}</div>
         </div>
@@ -2715,7 +2790,7 @@ input { font-family: inherit; }
       loc.isGeo = true;
       const idx = favorites.findIndex(isGeoEntry);
       if (idx >= 0) favorites[idx] = loc;
-      else favorites.push(loc);
+      else favorites.unshift(loc);
       favorites = dedupeFavorites(favorites);
       saveFavorites();
       selected = favorites.find(isGeoEntry) || loc;
@@ -2745,34 +2820,118 @@ input { font-family: inherit; }
       switchTab("forecast");
       loadAll();
     } else {
+      renderFavorites();
       refreshSnippets();
     }
   }
 
+  function areaLabel(area, adminShort, admin) {
+    const st = adminShort || (admin && STATE_ABBR[admin]) || "";
+    if (area && st) return area + ", " + st;
+    return area || st || "";
+  }
+  async function reverseGeocode(lat, lon) {
+    const cached = loadGeoCache();
+    if (cached && cached.label && near1km(cached.latitude, cached.longitude, lat, lon)) return cached;
+    try {
+      const url = "https://api.bigdatacloud.net/data/reverse-geocode-client?" + new URLSearchParams({
+        latitude: String(lat), longitude: String(lon), localityLanguage: "en"
+      });
+      const res = await fetch(url);
+      if (res.ok) {
+        const js = await res.json();
+        const area = js.city || js.locality || "";
+        const admin = js.principalSubdivision || "";
+        const code = String(js.principalSubdivisionCode || "");
+        const bits = code.split("-");
+        const adminShort = (bits.length > 1 ? bits[bits.length - 1] : "") || STATE_ABBR[admin] || "";
+        const label = areaLabel(area, adminShort, admin);
+        if (label) {
+          const hit = { latitude: lat, longitude: lon, label, admin1: admin, admin1Short: adminShort, country: js.countryName || "" };
+          saveGeoCache(hit);
+          return hit;
+        }
+      }
+    } catch (e) {}
+    try {
+      const url = "https://nominatim.openstreetmap.org/reverse?" + new URLSearchParams({
+        lat: String(lat), lon: String(lon), format: "json", zoom: "12", addressdetails: "1"
+      });
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const js = await res.json();
+        const a = js.address || {};
+        const area = a.city || a.town || a.village || a.hamlet || a.municipality || a.county || "";
+        const admin = a.state || "";
+        const label = areaLabel(area, STATE_ABBR[admin] || "", admin);
+        if (label) {
+          const hit = { latitude: lat, longitude: lon, label, admin1: admin, admin1Short: STATE_ABBR[admin] || "", country: a.country || "" };
+          saveGeoCache(hit);
+          return hit;
+        }
+      }
+    } catch (e) {}
+    return { latitude: lat, longitude: lon, label: coordLabel(lat, lon), admin1: "", admin1Short: "", country: "" };
+  }
+  function commitGeo(lat, lon, info, go) {
+    const wasViewing = !!(place && isGeoEntry(place));
+    addOrSelect({
+      id: "geo",
+      isGeo: true,
+      name: (info && info.label) || coordLabel(lat, lon),
+      admin1: (info && info.admin1) || "",
+      admin1Short: (info && info.admin1Short) || "",
+      country: (info && info.country) || "",
+      latitude: lat,
+      longitude: lon,
+      timezone: (wasViewing && place.timezone) || "auto"
+    }, { go: !!go });
+    if (!go && wasViewing) {
+      const geo = favorites.find(isGeoEntry);
+      if (geo) {
+        place = geo;
+        saveSelected();
+        setCityHeader(place);
+        loadAll({ silent: true });
+      }
+    }
+  }
+  function readGeoPosition(opts) {
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: !!(opts && opts.accurate),
+        maximumAge: (opts && opts.maximumAge) || 0,
+        timeout: (opts && opts.timeout) || 10000
+      });
+    });
+  }
   async function useGeo() {
     if (!navigator.geolocation) { toast("Geolocation is not available in this browser."); return; }
     toast("Finding your location…");
-    navigator.geolocation.getCurrentPosition(async (pos) => {
-      const lat = pos.coords.latitude, lon = pos.coords.longitude;
-      let name = "Current Location", admin1 = "", country = "", timezone = "auto";
-      try {
-        const url = "https://geocoding-api.open-meteo.com/v1/reverse?" + new URLSearchParams({
-          latitude: lat, longitude: lon, language: "en", format: "json"
-        });
-        const res = await fetch(url);
-        const js = await res.json();
-        const r = (js.results && js.results[0]) || js;
-        if (r && r.name) {
-          name = r.name;
-          admin1 = r.admin1 || "";
-          country = r.country || "";
-          timezone = r.timezone || "auto";
-        }
-      } catch (e) {}
-      addOrSelect({ id: "geo", name, admin1, country, latitude: lat, longitude: lon, timezone, isGeo: true });
-    }, (err) => {
+    try {
+      const pos = await readGeoPosition({ accurate: true, timeout: 10000 });
+      const info = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
+      commitGeo(pos.coords.latitude, pos.coords.longitude, info, true);
+    } catch (err) {
       toast("Could not get your location. " + (err && err.message ? err.message : ""));
-    }, { enableHighAccuracy: true, timeout: 10000 });
+    }
+  }
+  async function refreshGeoOnLoad() {
+    if (!navigator.geolocation) return;
+    let state = "";
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        const perm = await navigator.permissions.query({ name: "geolocation" });
+        state = perm && perm.state || "";
+      }
+    } catch (e) {}
+    if (state === "denied" || state === "prompt") return;
+    if (state !== "granted" && !favorites.some(isGeoEntry)) return;
+    try {
+      const pos = await readGeoPosition({ accurate: false, maximumAge: 120000, timeout: 8000 });
+      const info = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
+      commitGeo(pos.coords.latitude, pos.coords.longitude, info, false);
+    } catch (e) {}
   }
 
   const MAP_STYLES = {
@@ -2974,7 +3133,7 @@ input { font-family: inherit; }
   function renderLocPager() {
     const pager = $("loc-pager");
     if (!pager) return;
-    const sig = favorites.map(f => String(f.id)).join("|") || "empty";
+    const sig = favorites.map(f => String(f.id) + ":" + placeHeading(f)).join("|") || "empty";
     const idx = favorites.length ? Math.max(0, pagerIndex()) : 0;
     if (sig !== pagerSig) {
       const scroller = $("forecast-scroll");
@@ -2985,9 +3144,11 @@ input { font-family: inherit; }
       } else {
         pager.innerHTML = favorites.map((f, i) => {
           const bits = previewBits(f);
+          const kicker = isGeoEntry(f) ? `<div class="panel-kicker">Current Location</div>` : "";
           return `<section class="loc-panel" data-i="${i}">
             <div class="panel-preview"${i === idx ? " hidden" : ""}>
-              <div class="panel-name">${esc(f.name)}</div>
+              ${kicker}
+              <div class="panel-name">${esc(placeHeading(f))}</div>
               <div class="panel-temp">${bits.temp}</div>
             </div>
             <div class="panel-host" id="panel-host-${i}"></div>
@@ -3021,7 +3182,7 @@ input { font-family: inherit; }
     if (changed && scroller) scroller.scrollTop = 0;
     const header = $("fc-header");
     if (changed && header) header.classList.remove("compact");
-    $("city-name").textContent = f.name;
+    setCityHeader(f);
     updatePagerChrome();
     if (changed) loadAll({ silent: true });
   }
@@ -3050,7 +3211,7 @@ input { font-family: inherit; }
     if (!pager || !favorites.length || !pager.clientWidth) return;
     const idx = shownIndex();
     const f = favorites[idx];
-    if (f && $("city-name") && $("city-name").textContent !== f.name) $("city-name").textContent = f.name;
+    if (f) setCityHeader(f);
     document.querySelectorAll("#place-dots .dot").forEach((d, i) => d.classList.toggle("on", i === idx));
     const raw = pager.scrollLeft / pager.clientWidth;
     const host = document.getElementById("panel-host-" + idx);
@@ -3075,7 +3236,7 @@ input { font-family: inherit; }
     else {
       place = f;
       saveSelected();
-      $("city-name").textContent = f.name;
+      setCityHeader(f);
       updatePagerChrome();
       loadAll();
     }
@@ -3302,7 +3463,7 @@ input { font-family: inherit; }
     e.preventDefault();
     const id = handle.dataset.handle;
     const startIdx = favorites.findIndex(f => f.id === id);
-    if (startIdx < 0) return;
+    if (startIdx < 0 || isGeoEntry(favorites[startIdx])) return;
     let curIdx = startIdx;
     const box = $("fav-list");
     const onMove = (ev) => {
@@ -3313,9 +3474,11 @@ input { font-family: inherit; }
         const b = rows[i].getBoundingClientRect();
         if (ev.clientY < b.top + b.height / 2) { newIdx = i; break; }
       }
+      if (favorites.some(isGeoEntry) && newIdx === 0) newIdx = 1;
       if (newIdx !== curIdx) {
         const [item] = favorites.splice(curIdx, 1);
         favorites.splice(newIdx, 0, item);
+        pinGeoFirst(favorites);
         curIdx = newIdx;
         saveFavorites();
         renderFavorites();
@@ -3447,8 +3610,9 @@ input { font-family: inherit; }
   seedStars();
   applySettingsUI();
   alignPlaceToFavorites();
-  $("city-name").textContent = place.name;
+  setCityHeader(place);
   renderFavorites();
+  refreshGeoOnLoad();
   loadAll().then(() => {
     window.__wlReady = true;
     document.documentElement.dataset.ready = "1";
