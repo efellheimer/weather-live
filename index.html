@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-app-version="8">
+<html lang="en" data-app-version="9">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -14,7 +14,7 @@
 <title>Weather Live</title>
 <script>
 (function () {
-  var VERSION = "8";
+  var VERSION = "9";
   try {
     var u = new URL(location.href);
     u.searchParams.delete("v");
@@ -1302,7 +1302,7 @@ input { font-family: inherit; }
           </div>
         </div>
         <p class="set-note">Toggles are saved on this device. Browser notifications are optional and only sent if you grant permission.</p>
-        <p class="set-note" id="app-version">Version 8</p>
+        <p class="set-note" id="app-version">Version 9</p>
 
         <div class="set-group">
           <button class="set-row refresh-row" id="btn-refresh">Refresh Weather</button>
@@ -1487,11 +1487,15 @@ input { font-family: inherit; }
     if (h && h.textContent !== title) h.textContent = title;
     if (tag) tag.hidden = !isGeoEntry(f);
   }
+  const GEO_CACHE_VER = 2;
   function loadGeoCache() {
-    try { return JSON.parse(localStorage.getItem("wl-geo-cache") || "null"); }
-    catch (e) { return null; }
+    try {
+      const cached = JSON.parse(localStorage.getItem("wl-geo-cache") || "null");
+      if (!cached || cached.v !== GEO_CACHE_VER) return null;
+      return cached;
+    } catch (e) { return null; }
   }
-  function saveGeoCache(c) { localStorage.setItem("wl-geo-cache", JSON.stringify(c)); }
+  function saveGeoCache(c) { localStorage.setItem("wl-geo-cache", JSON.stringify({ ...c, v: GEO_CACHE_VER })); }
   function pinGeoFirst(list) {
     const i = list.findIndex(isGeoEntry);
     if (i > 0) {
@@ -2831,6 +2835,16 @@ input { font-family: inherit; }
     if (area && st) return area + ", " + st;
     return area || st || "";
   }
+  function geoPlaceName(js) {
+    const locality = String((js && js.locality) || "").trim();
+    const city = String((js && js.city) || "").trim();
+    const admin = (((js && js.localityInfo) || {}).administrative) || [];
+    const munis = admin.filter(a => Number(a && a.adminLevel) === 8).map(a => String(a.name || "").trim()).filter(Boolean);
+    const localMuni = munis.length ? munis[munis.length - 1] : "";
+    if (locality && munis.includes(locality)) return locality;
+    if (localMuni) return localMuni;
+    return city || locality;
+  }
   async function reverseGeocode(lat, lon) {
     const cached = loadGeoCache();
     if (cached && cached.label && near1km(cached.latitude, cached.longitude, lat, lon)) return cached;
@@ -2841,7 +2855,7 @@ input { font-family: inherit; }
       const res = await fetch(url);
       if (res.ok) {
         const js = await res.json();
-        const area = js.city || js.locality || "";
+        const area = geoPlaceName(js);
         const admin = js.principalSubdivision || "";
         const code = String(js.principalSubdivisionCode || "");
         const bits = code.split("-");
@@ -2900,25 +2914,39 @@ input { font-family: inherit; }
   function readGeoPosition(opts) {
     return new Promise((resolve, reject) => {
       navigator.geolocation.getCurrentPosition(resolve, reject, {
-        enableHighAccuracy: !!(opts && opts.accurate),
-        maximumAge: (opts && opts.maximumAge) || 0,
-        timeout: (opts && opts.timeout) || 10000
+        enableHighAccuracy: opts && opts.accurate === false ? false : true,
+        maximumAge: opts && opts.maximumAge != null ? opts.maximumAge : 0,
+        timeout: (opts && opts.timeout) || 15000
       });
     });
+  }
+  async function applyGeoFix(pos, go) {
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    userLatLng = [lat, lon];
+    if (map) {
+      if (map._marker) map._marker.setLatLng(userLatLng);
+      else map._marker = L.marker(userLatLng, { icon: arrowIcon(), interactive: false }).addTo(map);
+    }
+    const info = await reverseGeocode(lat, lon);
+    commitGeo(lat, lon, info, go);
+    return { lat, lon, info };
   }
   async function useGeo() {
     if (!navigator.geolocation) { toast("Geolocation is not available in this browser."); return; }
     toast("Finding your location…");
     try {
-      const pos = await readGeoPosition({ accurate: true, timeout: 10000 });
-      const info = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
-      commitGeo(pos.coords.latitude, pos.coords.longitude, info, true);
+      const pos = await readGeoPosition({ accurate: true, maximumAge: 0, timeout: 15000 });
+      await applyGeoFix(pos, true);
     } catch (err) {
       toast("Could not get your location. " + (err && err.message ? err.message : ""));
     }
   }
+  let geoRefreshBusy = false;
+  let geoRefreshAt = 0;
   async function refreshGeoOnLoad() {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation || geoRefreshBusy) return;
+    if (geoRefreshAt && Date.now() - geoRefreshAt < 15000) return;
     let state = "";
     try {
       if (navigator.permissions && navigator.permissions.query) {
@@ -2928,11 +2956,15 @@ input { font-family: inherit; }
     } catch (e) {}
     if (state === "denied" || state === "prompt") return;
     if (state !== "granted" && !favorites.some(isGeoEntry)) return;
+    geoRefreshBusy = true;
     try {
-      const pos = await readGeoPosition({ accurate: false, maximumAge: 120000, timeout: 8000 });
-      const info = await reverseGeocode(pos.coords.latitude, pos.coords.longitude);
-      commitGeo(pos.coords.latitude, pos.coords.longitude, info, false);
-    } catch (e) {}
+      const pos = await readGeoPosition({ accurate: true, maximumAge: 0, timeout: 15000 });
+      await applyGeoFix(pos, false);
+      geoRefreshAt = Date.now();
+    } catch (e) {
+    } finally {
+      geoRefreshBusy = false;
+    }
   }
 
   const MAP_STYLES = {
@@ -3559,19 +3591,16 @@ input { font-family: inherit; }
   $("radar-lightning").addEventListener("click", () => {
     toast("Lightning overlay is unavailable in this web version.");
   });
-  $("radar-locate").addEventListener("click", () => {
+  $("radar-locate").addEventListener("click", async () => {
     if (!navigator.geolocation) { toast("Geolocation is not available in this browser."); return; }
     toast("Finding your location…");
-    navigator.geolocation.getCurrentPosition((pos) => {
-      userLatLng = [pos.coords.latitude, pos.coords.longitude];
-      if (map) {
-        map.setView(userLatLng, 9);
-        if (map._marker) map._marker.setLatLng(userLatLng);
-        else map._marker = L.marker(userLatLng, { icon: arrowIcon(), interactive: false }).addTo(map);
-      }
-    }, (err) => {
+    try {
+      const pos = await readGeoPosition({ accurate: true, maximumAge: 0, timeout: 15000 });
+      await applyGeoFix(pos, false);
+      if (map && userLatLng) map.setView(userLatLng, 9);
+    } catch (err) {
       toast("Could not get your location. " + (err && err.message ? err.message : ""));
-    }, { enableHighAccuracy: true, timeout: 10000 });
+    }
   });
   $("set-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button");
@@ -3638,6 +3667,10 @@ input { font-family: inherit; }
   setCityHeader(place);
   renderFavorites();
   refreshGeoOnLoad();
+  window.addEventListener("pageshow", () => { refreshGeoOnLoad(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshGeoOnLoad();
+  });
   loadAll().then(() => {
     window.__wlReady = true;
     document.documentElement.dataset.ready = "1";
