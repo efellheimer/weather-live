@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-app-version="7">
+<html lang="en" data-app-version="8">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -14,7 +14,7 @@
 <title>Weather Live</title>
 <script>
 (function () {
-  var VERSION = "7";
+  var VERSION = "8";
   try {
     var u = new URL(location.href);
     u.searchParams.delete("v");
@@ -610,7 +610,8 @@ input { font-family: inherit; }
 .tabbar svg { width: 24px; height: 24px; }
 
 #view-radar { background: #d9e2ea; }
-#radar-map { position: absolute; inset: 0; background: #d9e2ea; }
+#radar-map { position: absolute; inset: 0; background: #d9e2ea; touch-action: none; }
+#radar-map.leaflet-container { touch-action: none; }
 .radar-card {
   position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px;
   z-index: 1500;
@@ -1301,7 +1302,7 @@ input { font-family: inherit; }
           </div>
         </div>
         <p class="set-note">Toggles are saved on this device. Browser notifications are optional and only sent if you grant permission.</p>
-        <p class="set-note" id="app-version">Version 7</p>
+        <p class="set-note" id="app-version">Version 8</p>
 
         <div class="set-group">
           <button class="set-row refresh-row" id="btn-refresh">Refresh Weather</button>
@@ -2939,6 +2940,18 @@ input { font-family: inherit; }
     voyager: { url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", attr: "&copy; OpenStreetMap, &copy; CARTO", maxZoom: 20 },
     sat: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attr: "Tiles &copy; Esri", maxZoom: 19 }
   };
+  const MAP_MIN_ZOOM = 5;
+  const MAP_MAX_ZOOM = 18;
+  const RADAR_NATIVE_ZOOM = 7;
+  function radarLayerOptions() {
+    return {
+      opacity: 0.75,
+      zIndex: 10,
+      minZoom: MAP_MIN_ZOOM,
+      maxZoom: MAP_MAX_ZOOM,
+      maxNativeZoom: RADAR_NATIVE_ZOOM
+    };
+  }
   function arrowIcon() {
     return L.divIcon({
       className: "user-arrow",
@@ -2951,7 +2964,11 @@ input { font-family: inherit; }
     mapStyle = style;
     const conf = MAP_STYLES[style] || MAP_STYLES.osm;
     if (baseLayer) map.removeLayer(baseLayer);
-    baseLayer = L.tileLayer(conf.url, { attribution: conf.attr, maxZoom: conf.maxZoom }).addTo(map);
+    baseLayer = L.tileLayer(conf.url, {
+      attribution: conf.attr,
+      minZoom: MAP_MIN_ZOOM,
+      maxZoom: Math.max(conf.maxZoom, MAP_MAX_ZOOM)
+    }).addTo(map);
     $("layer-menu").querySelectorAll("[data-style]").forEach(b => b.classList.toggle("on", b.dataset.style === style));
   }
   function markerLatLng() {
@@ -2960,7 +2977,15 @@ input { font-family: inherit; }
   }
   async function ensureMap() {
     if (!map) {
-      map = L.map("radar-map", { zoomControl: false, attributionControl: true });
+      map = L.map("radar-map", {
+        zoomControl: false,
+        attributionControl: true,
+        touchZoom: true,
+        doubleClickZoom: true,
+        scrollWheelZoom: true,
+        minZoom: MAP_MIN_ZOOM,
+        maxZoom: MAP_MAX_ZOOM
+      });
       setBaseStyle(mapStyle);
     }
     setTimeout(() => { map.invalidateSize(); map.setView(markerLatLng(), 7); }, 80);
@@ -3032,11 +3057,11 @@ input { font-family: inherit; }
     const url = "https://tilecache.rainviewer.com" + path + "/256/{z}/{x}/{y}/" + color + ".png";
     if (radarLayer) {
       const old = radarLayer;
-      radarLayer = L.tileLayer(url, { opacity: 0.75, zIndex: 10 });
+      radarLayer = L.tileLayer(url, radarLayerOptions());
       radarLayer.addTo(map);
       setTimeout(() => { if (map && old) map.removeLayer(old); }, 200);
     } else {
-      radarLayer = L.tileLayer(url, { opacity: 0.75, zIndex: 10 }).addTo(map);
+      radarLayer = L.tileLayer(url, radarLayerOptions()).addTo(map);
     }
     $("radar-time").textContent = frameCaption(f);
     const slider = $("radar-slider");
